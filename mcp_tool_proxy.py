@@ -44,7 +44,16 @@ except ImportError:
 RETRIEVAL_SERVICE_URL = os.environ.get("MCP_TOOL_RETRIEVAL_URL", "http://localhost:8002")
 TOP_K_TOOLS = int(os.environ.get("MCP_TOOL_TOP_K", "15"))  # Default to 15 most relevant tools
 MIN_RELEVANCE = float(os.environ.get("MCP_TOOL_MIN_RELEVANCE", "0.3"))  # Minimum relevance score
-ENABLE_FILTERING = os.environ.get("MCP_TOOL_FILTERING", "true").lower() == "true"
+# CRITICAL: Default to filtering enabled (true) to prevent loading all tools
+# Only disable if explicitly set to "false"
+filtering_env = os.environ.get("MCP_TOOL_FILTERING", "true")
+# Handle empty string, None, or "false" explicitly
+if not filtering_env or filtering_env.strip() == "":
+    ENABLE_FILTERING = True  # Default to enabled
+elif filtering_env.lower() == "false":
+    ENABLE_FILTERING = False
+else:
+    ENABLE_FILTERING = True  # Any other value defaults to enabled
 
 # Initialize server
 app = Server("mcp-tool-proxy")
@@ -439,21 +448,25 @@ def load_server_configs():
             with open(config_path, 'r') as f:
                 config = json.load(f)
                 all_servers = config.get('mcpServers', {})
-                
+
                 # Exclude proxy itself to prevent recursion/infinite loops
-                # Also handle _original_servers if present (for backward compatibility)
                 server_configs = {}
+
+                # First, add servers from mcpServers section (excluding proxy)
                 for k, v in all_servers.items():
                     if k == "mcp-tool-proxy":
                         continue  # Skip proxy itself
-                    if k == "_original_servers" and isinstance(v, dict):
-                        # Merge original servers into main config
-                        for orig_k, orig_v in v.items():
-                            if orig_k != "mcp-tool-proxy":
-                                server_configs[orig_k] = orig_v
-                    else:
+                    elif not k.startswith("_"):  # Skip underscore-prefixed keys (they're metadata)
                         server_configs[k] = v
-                
+
+                # Also check for backup servers at the top level (_original_servers_backup)
+                # These are used when docker-gateway and other servers are proxied
+                backup_servers = config.get('_original_servers_backup', {})
+                if isinstance(backup_servers, dict):
+                    for k, v in backup_servers.items():
+                        if k != "mcp-tool-proxy":
+                            server_configs[k] = v
+
                 if server_configs:
                     print(f"📋 Loaded {len(server_configs)} server configs: {list(server_configs.keys())}", file=sys.stderr)
                     return True
@@ -526,6 +539,7 @@ async def get_tools_from_server(server_name: str, server_config: Dict[str, Any])
 def query_relevant_tools(query: str, top_k: int = TOP_K_TOOLS) -> List[Dict[str, Any]]:
     """Query retrieval service for relevant tools"""
     try:
+        print(f"🔍 Calling retrieval service: {RETRIEVAL_SERVICE_URL}/query with query='{query}', top_k={top_k}, min_relevance={MIN_RELEVANCE}", file=sys.stderr)
         response = requests.post(
             f"{RETRIEVAL_SERVICE_URL}/query",
             json={
@@ -537,10 +551,17 @@ def query_relevant_tools(query: str, top_k: int = TOP_K_TOOLS) -> List[Dict[str,
         )
         response.raise_for_status()
         data = response.json()
-        return data.get('tools', [])
+        tools = data.get('tools', [])
+        print(f"✅ Retrieval service returned {len(tools)} tools", file=sys.stderr)
+        return tools
+    except requests.exceptions.ConnectionError as e:
+        print(f"❌ CRITICAL: Cannot connect to retrieval service at {RETRIEVAL_SERVICE_URL}: {e}", file=sys.stderr)
+        print(f"❌ Returning EMPTY list instead of all tools to prevent context bloat!", file=sys.stderr)
+        return []  # Return empty instead of all tools
     except Exception as e:
-        print(f"Error querying tool retrieval service: {e}", file=sys.stderr)
-        return []
+        print(f"❌ Error querying tool retrieval service: {e}", file=sys.stderr)
+        print(f"❌ Returning EMPTY list instead of all tools to prevent context bloat!", file=sys.stderr)
+        return []  # Return empty instead of all tools
 
 
 def extract_query_from_context() -> Optional[str]:
@@ -565,31 +586,44 @@ async def list_tools() -> List[Tool]:
     List available tools - ON-DEMAND: Uses indexed tools only, no server connections!
     This prevents starting servers unnecessarily.
     """
-    
+    # CRITICAL: Declare global ENABLE_FILTERING FIRST before any use
+    global ENABLE_FILTERING
+
     # Load server configs (just for reference, not to connect)
     if not server_configs:
         if not load_server_configs():
             return []
-    
+
+    # Debug: Log filtering status
+    filtering_env_val = os.environ.get("MCP_TOOL_FILTERING", "NOT SET")
+    print(f"🔍 DEBUG: ENABLE_FILTERING={ENABLE_FILTERING} (env='{filtering_env_val}'), TOP_K_TOOLS={TOP_K_TOOLS}, MIN_RELEVANCE={MIN_RELEVANCE}", file=sys.stderr)
+    print(f"🔍 DEBUG: RETRIEVAL_SERVICE_URL={RETRIEVAL_SERVICE_URL}", file=sys.stderr)
+
     # Check if filtering is enabled
+    # CRITICAL: Force filtering enabled as safety measure to prevent loading all 100+ tools
     if not ENABLE_FILTERING:
-        # Even without filtering, use index to avoid connecting to all servers
-        # Query with a very broad query to get all tools
-        query_context = "all tools"
-        top_k = 200  # Get a large number
-    else:
-        # IMPORTANT: Default to using retrieval service with a generic query
-        # This prevents loading all 99 tools into memory
-        query_context = extract_query_from_context()
-        
-        if not query_context:
-            # No specific context - use retrieval service with generic query
-            query_context = "general purpose tools"
-            print(f"🔍 No specific context, using generic query for top-{TOP_K_TOOLS} tools", file=sys.stderr)
-        top_k = TOP_K_TOOLS
+        # Log warning but force filtering enabled
+        print(f"⚠️  WARNING: ENABLE_FILTERING was False, but forcing filtering enabled for safety!", file=sys.stderr)
+        ENABLE_FILTERING = True  # Force enable as safety measure
+    
+    # Always use filtering path (ENABLE_FILTERING is now guaranteed to be True)
+    # IMPORTANT: Default to using retrieval service with a generic query
+    # This prevents loading all 99 tools into memory
+    query_context = extract_query_from_context()
+    
+    if not query_context:
+        # No specific context - use retrieval service with generic query
+        query_context = "general purpose tools"
+        print(f"🔍 No specific context, using generic query for top-{TOP_K_TOOLS} tools", file=sys.stderr)
+    
+    top_k = TOP_K_TOOLS
+    print(f"✅ Filtering ENABLED: query='{query_context}', top_k={top_k}, min_relevance={MIN_RELEVANCE}", file=sys.stderr)
     
     # Query for relevant tools using retrieval service (NO SERVER CONNECTIONS!)
+    print(f"🔍 Querying retrieval service: URL={RETRIEVAL_SERVICE_URL}, query='{query_context}', top_k={top_k}", file=sys.stderr)
     relevant_tools_data = query_relevant_tools(query_context, top_k=top_k)
+    
+    print(f"🔍 Retrieval service returned {len(relevant_tools_data) if relevant_tools_data else 0} tools", file=sys.stderr)
     
     if not relevant_tools_data:
         # If retrieval fails, return empty list instead of loading all tools
@@ -602,7 +636,7 @@ async def list_tools() -> List[Tool]:
         tool_name = tool_data.get('tool_name')
         description = tool_data.get('description', '')
         input_schema_str = tool_data.get('input_schema')
-        
+
         # Reconstruct input schema if available
         input_schema = None
         if input_schema_str:
@@ -610,7 +644,7 @@ async def list_tools() -> List[Tool]:
                 input_schema = json.loads(input_schema_str)
             except (json.JSONDecodeError, TypeError):
                 pass
-        
+
         # Create Tool object from indexed data
         tool = Tool(
             name=tool_name,
@@ -618,9 +652,10 @@ async def list_tools() -> List[Tool]:
             inputSchema=input_schema
         )
         reconstructed_tools.append(tool)
-    
-    print(f"🔍 Listed {len(reconstructed_tools)} tools from index (query: '{query_context[:50]}...') - NO servers started!", file=sys.stderr)
-    
+
+    print(f"✅ FINAL RESULT: Returning {len(reconstructed_tools)} tools from index (query: '{query_context[:50]}...') - NO servers started!", file=sys.stderr)
+    print(f"   Tools returned: {[t.name for t in reconstructed_tools]}", file=sys.stderr)
+
     return reconstructed_tools
 
 

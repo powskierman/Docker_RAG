@@ -10,20 +10,24 @@ echo "🚀 Setting up MCP Tool RAG System"
 echo "=================================="
 echo ""
 
+# Virtual environment location (outside iCloud to avoid sync issues)
+VENV_DIR="$HOME/venvs/docker_rag"
+
 # Check if virtual environment exists
-if [ ! -d "$PROJECT_DIR/venv" ]; then
+if [ ! -d "$VENV_DIR" ]; then
     echo "📦 Creating virtual environment with Python 3.12..."
+    mkdir -p "$HOME/venvs"
     # Try to use python3.12, fallback to python3
     if command -v python3.12 &> /dev/null; then
-        python3.12 -m venv "$PROJECT_DIR/venv"
+        python3.12 -m venv "$VENV_DIR"
     else
         echo "⚠️  python3.12 not found, using python3 (may cause compatibility issues)"
-        python3 -m venv "$PROJECT_DIR/venv"
+        python3 -m venv "$VENV_DIR"
     fi
 fi
 
 # Activate virtual environment
-source "$PROJECT_DIR/venv/bin/activate"
+source "$VENV_DIR/bin/activate"
 
 # Install dependencies
 echo "📦 Installing dependencies from requirements.txt..."

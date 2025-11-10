@@ -6,8 +6,9 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# Activate virtual environment
-source "$PROJECT_DIR/venv/bin/activate"
+# Activate virtual environment (outside iCloud to avoid sync issues)
+VENV_DIR="$HOME/venvs/docker_rag"
+source "$VENV_DIR/bin/activate"
 
 # Get port from environment or use default
 RETRIEVAL_PORT="${MCP_TOOL_RETRIEVAL_PORT:-8002}"
