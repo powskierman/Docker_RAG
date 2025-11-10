@@ -1,0 +1,37 @@
+{
+  "mcpServers": {
+    "mcp-tool-proxy": {
+      "command": "/Users/michel/Library/Mobile Documents/com~apple~CloudDocs/ai/RAG/Docker_RAG/venv/bin/python",
+      "args": [
+        "/Users/michel/Library/Mobile Documents/com~apple~CloudDocs/ai/RAG/Docker_RAG/mcp_tool_proxy.py"
+      ],
+      "env": {
+        "MCP_TOOL_RETRIEVAL_URL": "http://localhost:8003",
+        "MCP_TOOL_TOP_K": "15",
+        "MCP_TOOL_MIN_RELEVANCE": "0.3",
+        "MCP_TOOL_FILTERING": "true",
+        "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+      }
+    },
+    "_original_servers": {
+      "docker-gateway": {
+        "command": "/usr/local/bin/docker",
+        "args": ["mcp", "gateway", "run"],
+        "env": {
+          "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
+        }
+      },
+      "mem0": {
+        "command": "uv",
+        "args": [
+          "--directory",
+          "/Users/michel/Docker_MCP_Servers/mem0/server",
+          "run",
+          "mcp_server.py"
+        ]
+      }
+    }
+  }
+}
+
+
